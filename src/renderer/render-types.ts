@@ -56,7 +56,7 @@ export const DEFAULT_RENDER_OPTIONS: Required<Omit<RenderScreenOptions, 'nodeInd
   includeText: true,
   includeFills: true,
   includeStrokes: true,
-  includeImages: false,
+  includeImages: true,
   includeShadows: true,
   background: "",
   scale: 1,

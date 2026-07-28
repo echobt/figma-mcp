@@ -322,7 +322,7 @@ function renderText(
 function renderRectangle(
   node: SceneNode,
   transform: TransformMatrix,
-  images: Map<string, Uint8Array> | undefined,
+  images: { get(hash: string): Uint8Array | undefined } | undefined,
   includeImages: boolean,
   output: string[],
 ): boolean {
@@ -599,7 +599,7 @@ function renderNode(
   parentTransform: TransformMatrix,
   depth: number,
   options: ResolvedOptions,
-  images: Map<string, Uint8Array> | undefined,
+  images: { get(hash: string): Uint8Array | undefined } | undefined,
   blobs: BlobEntry[] | undefined,
   ctx: RenderContext,
   output: string[],
@@ -884,7 +884,7 @@ function collectBounds(
  */
 export function renderScreen(
   node: FigNode,
-  images?: Map<string, Uint8Array>,
+  images?: { get(hash: string): Uint8Array | undefined },
   blobs?: BlobEntry[],
   options: RenderScreenOptions = {},
 ): RenderScreenResult {
