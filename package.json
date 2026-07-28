@@ -1,20 +1,21 @@
 {
-  "name": "@bilalba/fig-mcp",
-  "version": "1.1.5",
+  "name": "@echobt/figma-mcp",
+  "version": "1.2.0",
   "description": "MCP server for parsing .fig files",
   "keywords": [
     "fig",
+    "figma",
     "mcp",
     "model-context-protocol",
     "kiwi"
   ],
-  "homepage": "https://github.com/bilalba/fig-mcp#readme",
+  "homepage": "https://github.com/echobt/figma-mcp#readme",
   "bugs": {
-    "url": "https://github.com/bilalba/fig-mcp/issues"
+    "url": "https://github.com/echobt/figma-mcp/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/bilalba/fig-mcp.git"
+    "url": "git+https://github.com/echobt/figma-mcp.git"
   },
   "license": "MIT",
   "author": "bilal",
@@ -22,6 +23,7 @@
   "main": "dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
+    "figma-mcp": "dist/index.js",
     "fig-mcp": "dist/index.js"
   },
   "files": [
@@ -40,7 +42,8 @@
     "prepublishOnly": "npm run build",
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
-    "test": "tsx src/test-parser.ts",
+    "test": "tsx --test 'tests/**/*.test.ts'",
+    "smoke:taoscan": "tsx scripts/smoke-taoscan.ts",
     "inspect": "tsx src/inspect-fig.ts",
     "render-node": "tsx scripts/render-node.ts",
     "viewer": "tsx src/web-viewer/build-client.ts && tsx src/web-viewer/server.ts",
