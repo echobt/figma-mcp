@@ -40,7 +40,9 @@ import {
 } from "../parser/index.js";
 import type { FigNode } from "../parser/types.js";
 import { renderScreen, generateScreenshot } from "../renderer/index.js";
-import { buildDesignSpec, saveNodeAssets } from "../export/design-spec.js";
+import { exportNodeTrueSvg } from "../export/true-svg.js";
+import { exportAssetPack, exportNodeAssets } from "../export/asset-pack.js";
+import { buildDesignSpec } from "../export/design-spec.js";
 import type { ImageStore } from "../parser/fig-reader.js";
 import { writeFile, mkdir } from "fs/promises";
 import { dirname } from "path";
@@ -754,7 +756,7 @@ export function createServer(): Server {
         {
           name: "render_screen",
           description:
-            "Experimental: render a node subtree to a PNG screenshot using its bounds, fills, strokes, shadows, and text. Node ID format: 'sessionID:localID' (e.g., '457:1607'). Hyphen format also accepted.",
+            "Screenshot ground truth of a node subtree. Prefer options.outputPath and OPEN the PNG on disk — do not redraw. Default trueGeometry=true uses baked Figma path geometry (fillGeometry/strokeGeometry) then resvg. Export packs via export_asset_pack for agent-safe files.",
           inputSchema: {
             type: "object",
             properties: {
@@ -781,9 +783,10 @@ export function createServer(): Server {
                   maxWidth: { type: "number", description: "Maximum width in pixels (default: 800). 0 or Infinity disables clamp." },
                   maxHeight: { type: "number", description: "Maximum height in pixels (default: 600). 0 or Infinity disables clamp." },
                   pixelPerfect: { type: "boolean", description: "Skip 800x600 clamp; scale by options.scale (default 1)" },
-                  outputPath: { type: "string", description: "Write PNG to this path" },
-                  includeSvg: { type: "boolean", description: "Also write SVG sibling when outputPath set" },
+                  outputPath: { type: "string", description: "Write PNG to this path (strongly recommended — open the file, do not redraw)" },
+                  includeSvg: { type: "boolean", description: "Also write true-geometry SVG sibling when outputPath set" },
                   returnImage: { type: "boolean", description: "Include base64 image in response (default true)" },
+                  trueGeometry: { type: "boolean", description: "Use baked Figma geometry SVG exporter (default true). Set false for legacy approximate painter." },
                 },
               },
             },
@@ -807,22 +810,58 @@ export function createServer(): Server {
         {
           name: "save_node_assets",
           description:
-            "Write images referenced by a node (and optional PNG render) to an output directory.",
+            "Write REAL image binaries + true-geometry SVG + PNG for a node to outputDir. Returns written paths only. Prefer export_asset_pack for full agent packs with AGENTS.md policy.",
           inputSchema: {
             type: "object",
             properties: {
               filePath: { type: "string", description: "Path to the .fig file" },
               nodeId: { type: "string", description: "GUID sessionID:localID" },
               outputDir: { type: "string", description: "Directory to write assets into" },
-              writePng: { type: "boolean", description: "Also render node PNG (default true)" },
+              writePng: { type: "boolean", description: "Also render node PNG from true SVG (default true)" },
             },
             required: ["filePath", "nodeId", "outputDir"],
           },
         },
         {
+          name: "export_node_assets",
+          description:
+            "Export REAL assets for one node: image binaries from the .fig store, true-geometry node.svg (baked fillGeometry/strokeGeometry), and node.png. Returns list of written absolute paths only — open those files; never invent SVG paths.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              filePath: { type: "string", description: "Path to the .fig file" },
+              nodeId: { type: "string", description: "GUID sessionID:localID" },
+              outputDir: { type: "string", description: "Directory to write assets into" },
+              writePng: { type: "boolean", description: "Write node.png (default true)" },
+              writeSvg: { type: "boolean", description: "Write node.svg true geometry (default true)" },
+            },
+            required: ["filePath", "nodeId", "outputDir"],
+          },
+        },
+        {
+          name: "export_asset_pack",
+          description:
+            "THE agent packaging tool. Writes a directory with MANIFEST.json, AGENTS.md (MUST NOT invent SVG paths), images/{hash}.ext real binaries, vectors/* true-geometry SVGs, nodes/{id}/node.svg+node.png+design-spec.json. Returns manifest summary + absolute outputDir + policy banner. Never dumps full images as base64. Agents must read/copy files from the pack.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              filePath: { type: "string", description: "Path to the .fig file" },
+              outputDir: { type: "string", description: "Directory to write the asset pack into" },
+              nodeId: { type: "string", description: "Optional root node GUID; omit for top-level page frames" },
+              maxNodes: { type: "number", description: "Max root nodes when exporting full doc (default 50)" },
+              maxDepth: { type: "number", description: "Tree depth for true SVG (default 40)" },
+              includeImages: { type: "boolean", description: "Write images/ binaries (default true)" },
+              includeVectors: { type: "boolean", description: "Write vectors/ true SVGs (default true)" },
+              includeScreens: { type: "boolean", description: "Write node.png via resvg of true SVG (default true)" },
+              includeSpecs: { type: "boolean", description: "Write design-spec.json (default true)" },
+            },
+            required: ["filePath", "outputDir"],
+          },
+        },
+        {
           name: "get_vector",
           description:
-            "Export a vector node as SVG, PDF, PNG, or WebP. SVG returns the vector path directly. PDF returns a vector-based PDF (ideal for iOS). PNG/WebP returns a rasterized image at specified dimensions.",
+            "Exports REAL geometry from the .fig blob (fillGeometry/strokeGeometry commandsBlob). Agents must OPEN the resulting file — do not recreate paths. Prefer outputPath. For multi-asset work use export_asset_pack. When format=svg without outputPath, SVG text is returned but you should still save/open it rather than rewriting d attributes.",
           inputSchema: {
             type: "object",
             properties: {
@@ -837,7 +876,7 @@ export function createServer(): Server {
               format: {
                 type: "string",
                 enum: ["svg", "pdf", "png", "webp"],
-                description: "Output format: svg (vector), pdf (vector for iOS), png/webp (raster)",
+                description: "Output format: svg (vector from real geometry), pdf, png/webp (raster)",
               },
               width: {
                 type: "number",
@@ -851,6 +890,10 @@ export function createServer(): Server {
                 type: "boolean",
                 description: "Include fill/stroke styles from node (default: true)",
                 default: true,
+              },
+              outputPath: {
+                type: "string",
+                description: "Filesystem path to write the export (strongly recommended). Agents open this file instead of copying path data into code.",
               },
             },
             required: ["filePath", "nodeId", "format"],
@@ -1748,22 +1791,38 @@ export function createServer(): Server {
           const outputPath =
             typeof options?.outputPath === "string" ? options.outputPath : undefined;
           const scale = typeof options?.scale === "number" ? options.scale : undefined;
+          const trueGeometry = options?.trueGeometry !== false;
+          const background =
+            typeof options?.background === "string" ? options.background : undefined;
+          const maxDepth =
+            typeof options?.maxDepth === "number" ? options.maxDepth : undefined;
 
-          const result = renderScreen(node, images, blobs, {
-            maxDepth: typeof options?.maxDepth === "number" ? options.maxDepth : undefined,
+          const result = trueGeometry
+            ? exportNodeTrueSvg(node, {
+                blobs,
+                images,
+                nodeIndex: nodeIdIndex,
+                rawNodeIndex,
+                resolveInstances: true,
+                maxDepth,
+                background,
+                imageResolver: { allowBase64: includeImages },
+              })
+            : renderScreen(node, images, blobs, {
+                maxDepth,
             includeText: typeof options?.includeText === "boolean" ? options.includeText : undefined,
-            includeFills:
-              typeof options?.includeFills === "boolean" ? options.includeFills : undefined,
-            includeStrokes:
+                includeFills:
+                  typeof options?.includeFills === "boolean" ? options.includeFills : undefined,
+                includeStrokes:
               typeof options?.includeStrokes === "boolean" ? options.includeStrokes : undefined,
-            includeImages,
-            includeShadows:
+                includeImages,
+                includeShadows:
               typeof options?.includeShadows === "boolean" ? options.includeShadows : undefined,
-            background: typeof options?.background === "string" ? options.background : undefined,
-            scale,
-            nodeIndex: nodeIdIndex,
-            rawNodeIndex,
-          });
+                background,
+                scale,
+                nodeIndex: nodeIdIndex,
+                rawNodeIndex,
+              });
 
           const screenshot = await generateScreenshot(result.svg, {
             maxWidth: typeof options?.maxWidth === "number" ? options.maxWidth : undefined,
@@ -1783,8 +1842,6 @@ export function createServer(): Server {
               if (svgPath === outputPath) svgPath = outputPath + ".svg";
               await writeFile(svgPath, result.svg, "utf-8");
             }
-          } else if (includeSvg && outputPath === undefined) {
-            // no-op unless path provided
           }
 
           const meta = {
@@ -1795,6 +1852,9 @@ export function createServer(): Server {
             svgPath,
             warnings: result.warnings,
             mimeType: screenshot.mimeType,
+            trueGeometry,
+            policy:
+              "Screenshot ground truth. Save to disk and open image. Do not redraw SVG paths.",
           };
 
           const content: Array<Record<string, unknown>> = [];
@@ -1850,16 +1910,152 @@ export function createServer(): Server {
               isError: true,
             };
           }
-          const result = await saveNodeAssets(node, {
+          const result = await exportNodeAssets(node, {
             outputDir,
             images,
             blobs,
             writePng: writePng !== false,
+            writeSvg: true,
             nodeIndex: nodeIdIndex,
             rawNodeIndex,
           });
           return {
-            content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify(
+                  {
+                    written: result.written,
+                    svgPath: result.svgPath,
+                    pngPath: result.pngPath,
+                    policy:
+                      "Open written files. Do not invent SVG path d attributes.",
+                  },
+                  null,
+                  2,
+                ),
+              },
+            ],
+          };
+        }
+
+        case "export_node_assets": {
+          const { filePath, nodeId, outputDir, writePng, writeSvg } = args as {
+            filePath: string;
+            nodeId: string;
+            outputDir: string;
+            writePng?: boolean;
+            writeSvg?: boolean;
+          };
+          const { nodeIdIndex, rawNodeIndex, images, blobs } = await getOrParseFigFile(filePath);
+          const normalizedId = normalizeNodeId(nodeId);
+          const node = nodeIdIndex.get(normalizedId);
+          if (!node) {
+            return {
+              content: [{ type: "text", text: `Node not found for id: ${nodeId}` }],
+              isError: true,
+            };
+          }
+          const result = await exportNodeAssets(node, {
+            outputDir,
+            images,
+            blobs,
+            writePng: writePng !== false,
+            writeSvg: writeSvg !== false,
+            nodeIndex: nodeIdIndex,
+            rawNodeIndex,
+          });
+          return {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify(
+                  {
+                    written: result.written,
+                    svgPath: result.svgPath,
+                    pngPath: result.pngPath,
+                    policy:
+                      "Open written files. Do not invent SVG path d attributes.",
+                  },
+                  null,
+                  2,
+                ),
+              },
+            ],
+          };
+        }
+
+        case "export_asset_pack": {
+          const {
+            filePath,
+            outputDir,
+            nodeId,
+            maxNodes,
+            maxDepth,
+            includeImages,
+            includeVectors,
+            includeScreens,
+            includeSpecs,
+          } = args as {
+            filePath: string;
+            outputDir: string;
+            nodeId?: string;
+            maxNodes?: number;
+            maxDepth?: number;
+            includeImages?: boolean;
+            includeVectors?: boolean;
+            includeScreens?: boolean;
+            includeSpecs?: boolean;
+          };
+          const {
+            document,
+            nodeIdIndex,
+            rawNodeIndex,
+            images,
+            blobs,
+          } = await getOrParseFigFile(filePath);
+          const normalizedId =
+            typeof nodeId === "string" ? normalizeNodeId(nodeId) : undefined;
+          if (normalizedId && !nodeIdIndex.get(normalizedId)) {
+            return {
+              content: [{ type: "text", text: `Node not found for id: ${nodeId}` }],
+              isError: true,
+            };
+          }
+          const manifest = await exportAssetPack({
+            filePath,
+            outputDir,
+            nodeId: normalizedId,
+            maxNodes,
+            maxDepth,
+            includeImages,
+            includeVectors,
+            includeScreens,
+            includeSpecs,
+            document,
+            images,
+            blobs,
+            nodeIndex: nodeIdIndex,
+            rawNodeIndex,
+            sourceFig: filePath,
+          });
+          const summary = {
+            outputDir,
+            policy: manifest.policy,
+            banner:
+              "AGENTS: MUST NOT invent SVG paths. Read MANIFEST.json + AGENTS.md. Use files under this pack.",
+            totals: manifest.totals,
+            nodes: manifest.nodes.map((n) => ({
+              id: n.id,
+              name: n.name,
+              type: n.type,
+              paths: n.paths,
+            })),
+            imageCount: manifest.images.length,
+            exportedAt: manifest.exportedAt,
+          };
+          return {
+            content: [{ type: "text", text: JSON.stringify(summary, null, 2) }],
           };
         }
 
@@ -1871,6 +2067,7 @@ export function createServer(): Server {
             width,
             height,
             includeStyles = true,
+            outputPath,
           } = args as {
             filePath: string;
             nodeId: string;
@@ -1878,9 +2075,11 @@ export function createServer(): Server {
             width?: number;
             height?: number;
             includeStyles?: boolean;
+            outputPath?: string;
           };
 
-          const { nodeIdIndex, blobs } = await getOrParseFigFile(filePath);
+          const { nodeIdIndex, blobs, images, rawNodeIndex } =
+            await getOrParseFigFile(filePath);
           const normalizedId = normalizeNodeId(nodeId);
           const node = nodeIdIndex.get(normalizedId);
 
@@ -1896,7 +2095,6 @@ export function createServer(): Server {
             };
           }
 
-          // Check if node is a vector type
           if (!isVectorNode(node)) {
             return {
               content: [
@@ -1909,7 +2107,6 @@ export function createServer(): Server {
             };
           }
 
-          // Validate dimensions for raster formats
           if ((format === "png" || format === "webp") && (!width || !height)) {
             return {
               content: [
@@ -1923,49 +2120,100 @@ export function createServer(): Server {
           }
 
           try {
+            // Prefer true-geometry SVG from baked paths
+            if (format === "svg") {
+              const trueSvg = exportNodeTrueSvg(node, {
+                blobs,
+                images,
+                nodeIndex: nodeIdIndex,
+                rawNodeIndex,
+                resolveInstances: true,
+                imageResolver: { allowBase64: true },
+              });
+              let writtenPath: string | undefined;
+              if (typeof outputPath === "string" && outputPath.length > 0) {
+                await mkdir(dirname(outputPath), { recursive: true });
+                await writeFile(outputPath, trueSvg.svg, "utf-8");
+                writtenPath = outputPath;
+              }
+              return {
+                content: [
+                  {
+                    type: "text",
+                    text: JSON.stringify(
+                      {
+                        format: "svg",
+                        width: trueSvg.width,
+                        height: trueSvg.height,
+                        mimeType: "image/svg+xml",
+                        outputPath: writtenPath,
+                        usedTrueGeometry: trueSvg.usedTrueGeometry,
+                        policy:
+                          "REAL geometry from .fig. Open outputPath or save svg — do not recreate paths.",
+                        ...(writtenPath ? {} : { svg: trueSvg.svg }),
+                        ...(writtenPath ? {} : { svg: trueSvg.svg }),
+                      },
+                      null,
+                      2,
+                    ),
+                  },
+                ],
+              };
+            }
+
             const result = await exportVector(node, blobs, format, {
               width,
               height,
               includeStyles,
             });
 
-            if (format === "svg") {
-              // Return SVG directly as text
+            const buffer = result.data as Buffer;
+            if (typeof outputPath === "string" && outputPath.length > 0) {
+              await mkdir(dirname(outputPath), { recursive: true });
+              await writeFile(outputPath, buffer);
               return {
                 content: [
                   {
                     type: "text",
-                    text: JSON.stringify({
-                      format: "svg",
-                      width: result.width,
-                      height: result.height,
-                      mimeType: result.mimeType,
-                      svg: result.data as string,
-                    }, null, 2),
+                    text: JSON.stringify(
+                      {
+                        format: result.format,
+                        width: result.width,
+                        height: result.height,
+                        mimeType: result.mimeType,
+                        size: buffer.length,
+                        outputPath,
+                        policy: "Open the file at outputPath. Do not invent geometry.",
+                      },
+                      null,
+                      2,
+                    ),
                   },
                 ],
               };
-            } else {
-              // For binary formats (PDF, PNG, WebP), return as base64
-              const buffer = result.data as Buffer;
-              const base64 = buffer.toString("base64");
+            }
 
-              return {
-                content: [
-                  {
-                    type: "text",
-                    text: JSON.stringify({
+            const base64 = buffer.toString("base64");
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify(
+                    {
                       format: result.format,
                       width: result.width,
                       height: result.height,
                       mimeType: result.mimeType,
                       size: buffer.length,
                       data: base64,
-                    }, null, 2),
-                  },
-                ],
-              };
-            }
+                      policy: "Prefer outputPath next time. Open/save bytes; do not redraw.",
+                    },
+                    null,
+                    2,
+                  ),
+                },
+              ],
+            };
           } catch (exportError) {
             return {
               content: [
