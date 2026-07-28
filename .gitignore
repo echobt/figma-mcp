@@ -31,3 +31,7 @@ npm-debug.log*
 .env
 .env.local
 test-node.ts
+
+# local smoke artifacts
+qa-out/
+/tmp/
