@@ -11,6 +11,7 @@
  * S6 pixelPerfect screenshot >50KB
  * S7 design spec export
  * S8 INSTANCE expand on Home
+ * S9 export_asset_pack HOME → MANIFEST + AGENTS.md + true SVG
  */
 import { writeFile, mkdir } from "fs/promises";
 import { existsSync } from "fs";
@@ -196,6 +197,61 @@ async function main() {
     walk(node);
     if (expanded < 5) throw new Error(`expected expanded instances >=5, got ${expanded}`);
     return `expanded=${expanded} empty=${empty}`;
+  });
+
+  await run("S9", "export_asset_pack HOME", async () => {
+    if (!parsed || !nodeIndex) throw new Error("no parse");
+    const { exportAssetPack } = await import("../src/export/asset-pack.js");
+    const { readFile, stat } = await import("fs/promises");
+    const { existsSync } = await import("fs");
+    const packDir = join(OUT, "asset-pack-home");
+    const raw = parsed.rawMessage ? buildRawNodeIndex(parsed.rawMessage) : new Map();
+    const manifest = await exportAssetPack({
+      filePath: FIG,
+      outputDir: packDir,
+      nodeId: HOME_ID,
+      document: parsed.document,
+      images: parsed.images,
+      blobs: parsed.blobs,
+      nodeIndex,
+      rawNodeIndex: raw,
+      includeImages: true,
+      includeVectors: true,
+      includeScreens: true,
+      includeSpecs: true,
+      maxDepth: 40,
+      sourceFig: FIG,
+    });
+    if (!existsSync(join(packDir, "MANIFEST.json"))) {
+      throw new Error("MANIFEST.json missing");
+    }
+    if (!existsSync(join(packDir, "AGENTS.md"))) {
+      throw new Error("AGENTS.md missing");
+    }
+    const agents = await readFile(join(packDir, "AGENTS.md"), "utf-8");
+    if (!agents.includes("MUST NOT invent")) {
+      throw new Error("AGENTS.md missing MUST NOT invent policy");
+    }
+    if (manifest.nodes.length < 1) throw new Error("no nodes in manifest");
+    const svgRel = manifest.nodes[0].paths.svg;
+    if (!svgRel) throw new Error("no node.svg path");
+    const svgStat = await stat(join(packDir, svgRel));
+    if (svgStat.size < 5_000) {
+      throw new Error(`node.svg too small: ${svgStat.size}`);
+    }
+    const pngRel = manifest.nodes[0].paths.png;
+    if (pngRel) {
+      const pngStat = await stat(join(packDir, pngRel));
+      if (pngStat.size < 20_000) {
+        throw new Error(`node.png too small: ${pngStat.size}`);
+      }
+    } else {
+      throw new Error("node.png missing");
+    }
+    const hasVectors =
+      manifest.totals.vectors > 0 ||
+      (manifest.nodes[0].vectors?.length ?? 0) > 0;
+    return `nodes=${manifest.totals.nodes} svgBytes=${svgStat.size} vectors=${manifest.totals.vectors} images=${manifest.totals.images} hasVectors=${hasVectors}`;
   });
 
   const report = {
