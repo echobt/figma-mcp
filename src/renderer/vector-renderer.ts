@@ -65,7 +65,7 @@ function decodeVectorNetworkBlob(
     const segmentCount = view.getUint32(4, true);
     // regionCount at offset 8, not needed for centerline
 
-    if (vertexCount > 1000 || segmentCount > 1000) return null;
+    if (vertexCount > 500_000 || segmentCount > 500_000) return null;
 
     const vertices: DecodedVectorVertex[] = [];
     const segments: DecodedVectorSegment[] = [];

@@ -77,7 +77,7 @@ function decodeVectorNetworkBlob(
     const vertexCount = view.getUint32(0, true);
     const segmentCount = view.getUint32(4, true);
 
-    if (vertexCount > 1000 || segmentCount > 1000) return null;
+    if (vertexCount > 500_000 || segmentCount > 500_000) return null;
 
     const vertices: DecodedVectorVertex[] = [];
     const segments: DecodedVectorSegment[] = [];
