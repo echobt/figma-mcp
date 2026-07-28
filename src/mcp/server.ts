@@ -49,6 +49,11 @@ import { dirname } from "path";
 import { isVectorNode, exportVector, nodeToSvg } from "../vector-export.js";
 import type { VectorFormat } from "../vector-export.js";
 import { config } from "../shared-config.js";
+import {
+  loadMcpGuide,
+  MCP_GUIDE_INSTRUCTIONS,
+  MCP_GUIDE_URI,
+} from "./mcp-guide.js";
 
 // Cache for parsed fig files
 const fileCache = new Map<
@@ -312,13 +317,14 @@ export function createServer(): Server {
   const server = new Server(
     {
       name: "figma-mcp",
-      version: "1.2.0",
+      version: "1.3.0",
     },
     {
       capabilities: {
         tools: {},
         resources: {},
       },
+      instructions: MCP_GUIDE_INSTRUCTIONS,
     }
   );
 
@@ -326,6 +332,21 @@ export function createServer(): Server {
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     return {
       tools: [
+        {
+          name: "get_mcp_guide",
+          description:
+            "MANDATORY first read for agents. Returns the full MCP_GUIDE (hard rules, use cases UC-01..UC-15, tool matrix, anti-patterns, pack layout, ID formats). Call once per session before implementing UI from a .fig. No filePath required. Equivalent resource: figma-mcp://guide.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              section: {
+                type: "string",
+                description:
+                  "Optional filter substring (e.g. HARD RULES, UC-04, Decision tree). Omit for full guide.",
+              },
+            },
+          },
+        },
         {
           name: "parse_fig_file",
           description:
@@ -909,6 +930,60 @@ export function createServer(): Server {
 
     try {
       switch (name) {
+        case "get_mcp_guide": {
+          const { section } = (args ?? {}) as { section?: string };
+          const { markdown, sourcePath } = loadMcpGuide();
+          let body = markdown;
+          if (typeof section === "string" && section.trim()) {
+            const needle = section.trim().toLowerCase();
+            const lines = markdown.split("\n");
+            const matched: string[] = [];
+            let capturing = false;
+            let captureLevel = 0;
+            for (const line of lines) {
+              const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+              if (heading) {
+                const level = heading[1].length;
+                const title = heading[2].toLowerCase();
+                if (title.includes(needle) || needle.includes(title)) {
+                  capturing = true;
+                  captureLevel = level;
+                  matched.push(line);
+                  continue;
+                }
+                if (capturing && level <= captureLevel) {
+                  capturing = false;
+                }
+              }
+              if (capturing) matched.push(line);
+            }
+            if (matched.length > 0) {
+              body = matched.join("\n");
+            } else {
+              body =
+                `# Section filter: ${section}\n\nNo heading matched. Returning full guide.\n\n` +
+                markdown;
+            }
+          }
+          return {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify(
+                  {
+                    uri: MCP_GUIDE_URI,
+                    sourcePath,
+                    policy:
+                      "Authoritative rules. MUST NOT invent SVG paths. Prefer export_asset_pack.",
+                    guide: body,
+                  },
+                  null,
+                  2
+                ),
+              },
+            ],
+          };
+        }
         case "parse_fig_file": {
           const { filePath, maxDepth = 10 } = args as {
             filePath: string;
@@ -2269,9 +2344,19 @@ export function createServer(): Server {
     }
   });
 
-  // List resources (fig files in common locations could be listed here)
+  // List resources — static agent guide + (optional future) open figs
   server.setRequestHandler(ListResourcesRequestSchema, async () => {
-    return { resources: [] };
+    return {
+      resources: [
+        {
+          uri: MCP_GUIDE_URI,
+          name: "MCP Agent Guide",
+          description:
+            "Authoritative agent rules + use cases for @echobt/figma-mcp. Read before implementing UI from .fig files.",
+          mimeType: "text/markdown",
+        },
+      ],
+    };
   });
 
   // List resource templates
@@ -2299,6 +2384,22 @@ export function createServer(): Server {
   // Read resource
   server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
     const uri = request.params.uri;
+
+    if (uri === MCP_GUIDE_URI || uri === "figma-mcp://guide/") {
+      const { markdown, sourcePath } = loadMcpGuide();
+      return {
+        contents: [
+          {
+            uri: MCP_GUIDE_URI,
+            mimeType: "text/markdown",
+            text:
+              sourcePath != null
+                ? markdown
+                : markdown + "\n\n<!-- loaded from fallback; MCP_GUIDE.md not found beside package -->\n",
+          },
+        ],
+      };
+    }
 
     // Parse fig:// URIs
     // Format: fig://{encodedFilePath}/images/{imageHash}
