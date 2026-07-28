@@ -473,11 +473,14 @@ export function resolveInstanceChildren(
   rawNodeIndex: Map<string, Record<string, unknown>>,
   nodeIndex: Map<string, FigNode>,
 ): FigNode[] | null {
+  // Prefer raw node for override/path mapping; if missing, still expand from symbol.
   const instanceRaw = rawNodeIndex.get(formatGUID(instance.guid));
-  if (!instanceRaw) return null;
-
-  const overrideData = buildOverrideData(instance, instanceRaw);
-  if (overrideData.size === 0) return null;
+  const overrideData = instanceRaw
+    ? buildOverrideData(instance, instanceRaw)
+    : new Map<string, OverrideData>();
+  // Always expand symbol children — empty overrides still clone the symbol tree.
+  // Previously returned null when overrideData/overrideByNodeId were empty, which
+  // dropped INSTANCE content for components with no overrides.
 
   const pathMap = buildOverridePathMap(symbolNode, rawNodeIndex, nodeIndex);
   const overrideByNodeId = new Map<string, OverrideData>();
@@ -489,9 +492,7 @@ export function resolveInstanceChildren(
     overrideByNodeId.set(nodeId, existing ? { ...existing, ...data } : data);
   }
 
-  if (overrideByNodeId.size === 0) return null;
-
-  const topLevelAssignmentsRaw = instanceRaw.componentPropAssignments as unknown[] | undefined;
+  const topLevelAssignmentsRaw = instanceRaw?.componentPropAssignments as unknown[] | undefined;
   if (topLevelAssignmentsRaw) {
     const assignments: Array<{ defId: string; characters?: string; visible?: boolean; symbolId?: GUID }> = [];
     for (const assign of topLevelAssignmentsRaw) {
@@ -533,6 +534,11 @@ export function resolveInstanceChildren(
         overrideByNodeId,
       );
     }
+  }
+
+  // If symbol has no children, nothing to expand
+  if (!symbolNode.children || symbolNode.children.length === 0) {
+    return null;
   }
 
   const clonedSymbol = cloneWithOverrides(symbolNode, overrideByNodeId, nodeIndex, new Set<string>());
