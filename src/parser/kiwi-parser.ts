@@ -14,6 +14,7 @@ import * as kiwi from "kiwi-schema";
 import { inflateRaw } from "pako";
 import * as fzstd from "fzstd";
 import type { GUID, NodeType, FigNode, DocumentNode } from "./types.js";
+import { normalizeLetterSpacingPx } from "./letter-spacing.js";
 
 // ZSTD magic number
 const ZSTD_MAGIC = 0xfd2fb528;
@@ -442,8 +443,7 @@ function convertToFigNode(raw: unknown): FigNode | null {
         fontSize: fontSize ?? 14,
         textAlignHorizontal,
         textAlignVertical,
-        letterSpacing:
-          typeof letterSpacing?.["value"] === "number" ? letterSpacing["value"] : 0,
+        letterSpacing: normalizeLetterSpacingPx(letterSpacing, fontSize ?? 14),
         lineHeightPx:
           lineHeight?.["units"] === "PIXELS" && typeof lineHeight?.["value"] === "number"
             ? lineHeight["value"]
