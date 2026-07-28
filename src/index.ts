@@ -29,12 +29,14 @@ if (command === "--version" || command === "-v") {
 
 if (command === "--help" || command === "-h" || command === "help") {
   console.log(`
-fig-mcp v${pkg.version} - MCP server for parsing .fig files
+figma-mcp / fig-mcp v${pkg.version} - MCP server for parsing .fig files
 
 Usage:
-  fig-mcp                           Start MCP server (for AI assistants)
-  fig-mcp viewer <file> [port]      Start web viewer for a .fig file
-  fig-mcp inspect <file> [command]  Inspect a .fig file
+  figma-mcp | fig-mcp                           Start MCP server (for AI assistants)
+  figma-mcp | fig-mcp viewer <file> [port]      Start web viewer for a .fig file
+  figma-mcp | fig-mcp inspect <file> [command]  Inspect a .fig file
+
+Bins: figma-mcp, fig-mcp (both point at the same CLI)
 
 Viewer:
   Opens a local web UI to browse and preview .fig file contents.
@@ -53,10 +55,10 @@ Options:
   --version, -v   Show version
 
 Examples:
-  fig-mcp viewer design.fig           # Open viewer on port 3000
-  fig-mcp viewer design.fig 8080      # Open viewer on port 8080
-  fig-mcp inspect design.fig summary  # Show document structure
-  fig-mcp inspect design.fig stats    # Show node type counts
+  figma-mcp viewer design.fig           # Open viewer on port 3000
+  fig-mcp viewer design.fig 8080        # Open viewer on port 8080
+  figma-mcp inspect design.fig summary  # Show document structure
+  fig-mcp inspect design.fig stats      # Show node type counts
 `);
   process.exit(0);
 }
@@ -66,7 +68,7 @@ if (command === "viewer") {
   const port = parseInt(args[2] || "3000", 10);
 
   if (!figFile) {
-    console.error("Usage: fig-mcp viewer /path/to/file.fig [port]");
+    console.error("Usage: figma-mcp|fig-mcp viewer /path/to/file.fig [port]");
     process.exit(1);
   }
 
@@ -92,6 +94,6 @@ if (command === "viewer") {
   });
 } else {
   console.error(`Unknown command: ${command}`);
-  console.error("Run 'fig-mcp --help' for usage information.");
+  console.error("Run 'figma-mcp --help' or 'fig-mcp --help' for usage information.");
   process.exit(1);
 }

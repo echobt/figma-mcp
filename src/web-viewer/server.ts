@@ -13,14 +13,14 @@ import { fileURLToPath } from "node:url";
 import { parseFigFile, buildNodeIdIndex } from "../parser/index.js";
 import { formatGUID, parseGUID } from "../parser/kiwi-parser.js";
 import { renderScreen } from "../renderer/index.js";
-import type { FigNode, SceneNode } from "../parser/types.js";
+import type { FigNode, SceneNode, ImageStore } from "../parser/types.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // Cache parsed files in memory
 const fileCache = new Map<string, {
   document: FigNode;
-  images: Map<string, Uint8Array>;
+  images: ImageStore;
   blobs: Array<{ bytes: Uint8Array }>;
   nodeIndex: Map<string, FigNode>;
   rawNodeIndex: Map<string, Record<string, unknown>>;

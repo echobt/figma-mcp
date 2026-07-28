@@ -30,7 +30,7 @@ async function exploreImages(filePath: string) {
   const archive = await readFigFile(filePath);
 
   console.log(`\n📁 Images in archive (${archive.images.size} files):`);
-  const imageNames = Array.from(archive.images.keys()).sort();
+  const imageNames = archive.images.listHashes().sort();
   for (const name of imageNames.slice(0, 20)) {
     const data = archive.images.get(name)!;
     console.log(`  - ${name} (${data.length} bytes)`);
@@ -238,7 +238,7 @@ async function verifyHashCorrelation(filePath: string) {
   const parsed = parseCanvasFig(archive.canvasFig);
   const nodeChanges = parsed.message["nodeChanges"] as unknown[];
 
-  const imageNames = new Set(Array.from(archive.images.keys()));
+  const imageNames = new Set(archive.images.listHashes());
   let matched = 0;
   let unmatched = 0;
   const unmatchedHashes: string[] = [];
@@ -327,7 +327,8 @@ async function verifyHashCorrelation(filePath: string) {
   // Detect image format by magic bytes
   console.log(`\n🔍 Image format detection (first 5):`);
   let formatShown = 0;
-  for (const [name, data] of archive.images) {
+  for (const name of archive.images.listHashes()) {
+  const data = archive.images.get(name)!;
     if (formatShown >= 5) break;
     let format = "unknown";
     if (data[0] === 0xFF && data[1] === 0xD8) format = "JPEG";

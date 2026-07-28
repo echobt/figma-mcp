@@ -40,6 +40,10 @@ import {
 } from "../parser/index.js";
 import type { FigNode } from "../parser/types.js";
 import { renderScreen, generateScreenshot } from "../renderer/index.js";
+import { buildDesignSpec, saveNodeAssets } from "../export/design-spec.js";
+import type { ImageStore } from "../parser/fig-reader.js";
+import { writeFile, mkdir } from "fs/promises";
+import { dirname } from "path";
 import { isVectorNode, exportVector, nodeToSvg } from "../vector-export.js";
 import type { VectorFormat } from "../vector-export.js";
 import { config } from "../shared-config.js";
@@ -50,7 +54,7 @@ const fileCache = new Map<
   {
     document: FigNode;
     meta: Record<string, unknown>;
-    images: Map<string, Uint8Array>;
+    images: ImageStore;
     thumbnail?: Uint8Array;
     version: number;
     nodeIdIndex: Map<string, FigNode>;
@@ -305,8 +309,8 @@ export async function getOrParseFigFile(filePath: string) {
 export function createServer(): Server {
   const server = new Server(
     {
-      name: "fig-mcp",
-      version: "1.0.0",
+      name: "figma-mcp",
+      version: "1.2.0",
     },
     {
       capabilities: {
@@ -720,6 +724,10 @@ export function createServer(): Server {
                 type: "string",
                 description: "The 40-character hex hash of the image",
               },
+              outputPath: {
+                type: "string",
+                description: "Optional filesystem path to write the image bytes",
+              },
             },
             required: ["filePath", "imageHash"],
           },
@@ -734,6 +742,10 @@ export function createServer(): Server {
               filePath: {
                 type: "string",
                 description: "Path to the .fig file",
+              },
+              outputPath: {
+                type: "string",
+                description: "Optional filesystem path to write the thumbnail PNG",
               },
             },
             required: ["filePath"],
@@ -766,12 +778,45 @@ export function createServer(): Server {
                   includeShadows: { type: "boolean", description: "Include drop shadows and inner shadows (default: true)" },
                   background: { type: "string" },
                   scale: { type: "number" },
-                  maxWidth: { type: "number", description: "Maximum width in pixels (default: 800)" },
-                  maxHeight: { type: "number", description: "Maximum height in pixels (default: 600)" },
+                  maxWidth: { type: "number", description: "Maximum width in pixels (default: 800). 0 or Infinity disables clamp." },
+                  maxHeight: { type: "number", description: "Maximum height in pixels (default: 600). 0 or Infinity disables clamp." },
+                  pixelPerfect: { type: "boolean", description: "Skip 800x600 clamp; scale by options.scale (default 1)" },
+                  outputPath: { type: "string", description: "Write PNG to this path" },
+                  includeSvg: { type: "boolean", description: "Also write SVG sibling when outputPath set" },
+                  returnImage: { type: "boolean", description: "Include base64 image in response (default true)" },
                 },
               },
             },
             required: ["filePath", "nodeId"],
+          },
+        },
+        {
+          name: "export_design_spec",
+          description:
+            "Export a condensed design spec for a node: bounds, css, tokens, layout, tree, and text content.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              filePath: { type: "string", description: "Path to the .fig file" },
+              nodeId: { type: "string", description: "GUID sessionID:localID" },
+              maxDepth: { type: "number", description: "Tree depth (default 8)" },
+            },
+            required: ["filePath", "nodeId"],
+          },
+        },
+        {
+          name: "save_node_assets",
+          description:
+            "Write images referenced by a node (and optional PNG render) to an output directory.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              filePath: { type: "string", description: "Path to the .fig file" },
+              nodeId: { type: "string", description: "GUID sessionID:localID" },
+              outputDir: { type: "string", description: "Directory to write assets into" },
+              writePng: { type: "boolean", description: "Also render node PNG (default true)" },
+            },
+            required: ["filePath", "nodeId", "outputDir"],
           },
         },
         {
@@ -1478,11 +1523,12 @@ export function createServer(): Server {
             }
           >();
 
-          for (const [hash, data] of images) {
+          for (const hash of images.listHashes()) {
+            const meta = images.getMeta(hash);
             entries.set(hash, {
               hash,
-              byteLength: data.length,
-              format: detectImageFormat(data),
+              byteLength: meta?.uncompressedSize ?? 0,
+              format: "unknown", // format requires decode; leave unknown until get
               references: [],
               dimensions: new Set(),
             });
@@ -1557,9 +1603,10 @@ export function createServer(): Server {
         }
 
         case "get_image": {
-          const { filePath, imageHash } = args as {
+          const { filePath, imageHash, outputPath } = args as {
             filePath: string;
             imageHash: string;
+            outputPath?: string;
           };
           const { images } = await getOrParseFigFile(filePath);
           const normalized = imageHash.toLowerCase();
@@ -1589,18 +1636,31 @@ export function createServer(): Server {
                     ? "image/webp"
                     : "application/octet-stream";
 
-          // Return HTTP URL instead of blob
           const httpUrl = `http://localhost:${config.httpPort}/image/${encodeURIComponent(filePath)}/${normalized}`;
+          let writtenPath: string | undefined;
+          if (typeof outputPath === "string" && outputPath.length > 0) {
+            await mkdir(dirname(outputPath), { recursive: true });
+            await writeFile(outputPath, data);
+            writtenPath = outputPath;
+          }
 
           return {
             content: [
               {
+                type: "image",
+                data: Buffer.from(data).toString("base64"),
+                mimeType,
+              },
+              {
                 type: "text",
                 text: JSON.stringify({
-                  url: httpUrl,
                   hash: normalized,
                   format: mimeType,
+                  mimeType,
                   size: data.length,
+                  bytes: data.length,
+                  httpUrl,
+                  outputPath: writtenPath,
                 }),
               },
             ],
@@ -1608,7 +1668,7 @@ export function createServer(): Server {
         }
 
         case "get_thumbnail": {
-          const { filePath } = args as { filePath: string };
+          const { filePath, outputPath } = args as { filePath: string; outputPath?: string };
           const { thumbnail } = await getOrParseFigFile(filePath);
           if (!thumbnail) {
             return {
@@ -1622,17 +1682,30 @@ export function createServer(): Server {
             };
           }
 
-          // Return HTTP URL instead of blob
           const httpUrl = `http://localhost:${config.httpPort}/thumbnail/${encodeURIComponent(filePath)}`;
+          let writtenPath: string | undefined;
+          if (typeof outputPath === "string" && outputPath.length > 0) {
+            await mkdir(dirname(outputPath), { recursive: true });
+            await writeFile(outputPath, thumbnail);
+            writtenPath = outputPath;
+          }
 
           return {
             content: [
               {
+                type: "image",
+                data: Buffer.from(thumbnail).toString("base64"),
+                mimeType: "image/png",
+              },
+              {
                 type: "text",
                 text: JSON.stringify({
-                  url: httpUrl,
                   format: "image/png",
+                  mimeType: "image/png",
                   size: thumbnail.length,
+                  bytes: thumbnail.length,
+                  httpUrl,
+                  outputPath: writtenPath,
                 }),
               },
             ],
@@ -1662,6 +1735,20 @@ export function createServer(): Server {
             };
           }
 
+          const includeImages =
+            typeof options?.includeImages === "boolean" ? options.includeImages : true;
+          const pixelPerfect =
+            options?.pixelPerfect === true ||
+            options?.maxWidth === 0 ||
+            options?.maxHeight === 0 ||
+            options?.maxWidth === Infinity ||
+            options?.maxHeight === Infinity;
+          const returnImage = options?.returnImage !== false;
+          const includeSvg = options?.includeSvg === true;
+          const outputPath =
+            typeof options?.outputPath === "string" ? options.outputPath : undefined;
+          const scale = typeof options?.scale === "number" ? options.scale : undefined;
+
           const result = renderScreen(node, images, blobs, {
             maxDepth: typeof options?.maxDepth === "number" ? options.maxDepth : undefined,
             includeText: typeof options?.includeText === "boolean" ? options.includeText : undefined,
@@ -1669,30 +1756,110 @@ export function createServer(): Server {
               typeof options?.includeFills === "boolean" ? options.includeFills : undefined,
             includeStrokes:
               typeof options?.includeStrokes === "boolean" ? options.includeStrokes : undefined,
-            includeImages:
-              typeof options?.includeImages === "boolean" ? options.includeImages : undefined,
+            includeImages,
             includeShadows:
               typeof options?.includeShadows === "boolean" ? options.includeShadows : undefined,
             background: typeof options?.background === "string" ? options.background : undefined,
-            scale: typeof options?.scale === "number" ? options.scale : undefined,
+            scale,
             nodeIndex: nodeIdIndex,
             rawNodeIndex,
           });
 
-          // Convert SVG to PNG
           const screenshot = await generateScreenshot(result.svg, {
             maxWidth: typeof options?.maxWidth === "number" ? options.maxWidth : undefined,
             maxHeight: typeof options?.maxHeight === "number" ? options.maxHeight : undefined,
+            pixelPerfect,
+            scale,
           });
 
+          let writtenPath: string | undefined;
+          let svgPath: string | undefined;
+          if (outputPath) {
+            await mkdir(dirname(outputPath), { recursive: true });
+            await writeFile(outputPath, Buffer.from(screenshot.base64, "base64"));
+            writtenPath = outputPath;
+            if (includeSvg) {
+              svgPath = outputPath.replace(/\.png$/i, ".svg");
+              if (svgPath === outputPath) svgPath = outputPath + ".svg";
+              await writeFile(svgPath, result.svg, "utf-8");
+            }
+          } else if (includeSvg && outputPath === undefined) {
+            // no-op unless path provided
+          }
+
+          const meta = {
+            width: screenshot.width,
+            height: screenshot.height,
+            bytes: screenshot.bytes,
+            outputPath: writtenPath,
+            svgPath,
+            warnings: result.warnings,
+            mimeType: screenshot.mimeType,
+          };
+
+          const content: Array<Record<string, unknown>> = [];
+          if (returnImage) {
+            content.push({
+              type: "image",
+              data: screenshot.base64,
+              mimeType: screenshot.mimeType,
+            });
+          }
+          content.push({
+            type: "text",
+            text: JSON.stringify(meta),
+          });
+
+          return { content };
+        }
+
+        case "export_design_spec": {
+          const { filePath, nodeId, maxDepth } = args as {
+            filePath: string;
+            nodeId: string;
+            maxDepth?: number;
+          };
+          const { nodeIdIndex } = await getOrParseFigFile(filePath);
+          const normalizedId = normalizeNodeId(nodeId);
+          const node = nodeIdIndex.get(normalizedId);
+          if (!node) {
+            return {
+              content: [{ type: "text", text: `Node not found for id: ${nodeId}` }],
+              isError: true,
+            };
+          }
+          const spec = buildDesignSpec(node, typeof maxDepth === "number" ? maxDepth : 8);
           return {
-            content: [
-              {
-                type: "image",
-                data: screenshot.base64,
-                mimeType: screenshot.mimeType,
-              },
-            ],
+            content: [{ type: "text", text: JSON.stringify(spec, null, 2) }],
+          };
+        }
+
+        case "save_node_assets": {
+          const { filePath, nodeId, outputDir, writePng } = args as {
+            filePath: string;
+            nodeId: string;
+            outputDir: string;
+            writePng?: boolean;
+          };
+          const { nodeIdIndex, rawNodeIndex, images, blobs } = await getOrParseFigFile(filePath);
+          const normalizedId = normalizeNodeId(nodeId);
+          const node = nodeIdIndex.get(normalizedId);
+          if (!node) {
+            return {
+              content: [{ type: "text", text: `Node not found for id: ${nodeId}` }],
+              isError: true,
+            };
+          }
+          const result = await saveNodeAssets(node, {
+            outputDir,
+            images,
+            blobs,
+            writePng: writePng !== false,
+            nodeIndex: nodeIdIndex,
+            rawNodeIndex,
+          });
+          return {
+            content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
           };
         }
 
