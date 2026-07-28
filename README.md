@@ -12,7 +12,7 @@ Upstream is a solid fig-kiwi parser + experimental SVG renderer. This fork harde
 |------|-------------|
 | **File reading** | Lazy ZIP `ImageStore` — only inflate images on demand (canvas/meta/thumbnail eager) |
 | **Screenshots** | `pixelPerfect` mode (no 800×600 clamp), `outputPath` disk write, MCP `image` + JSON meta |
-| **Agent copy** | `export_design_spec` (CSS/layout/tokens/tree/text), `save_node_assets` |
+| **Agent assets** | `export_asset_pack` (true SVG/files + AGENTS.md) — forbids inventing paths |
 | **Images** | `get_image` / `get_thumbnail` return real MCP image content (base64), optional `outputPath` |
 | **INSTANCE** | Expand symbol children even when overrides are empty (was incorrectly skipped) |
 | **Typography** | Letter-spacing units (`PERCENT` → px via font size) normalized at parse |
@@ -85,14 +85,15 @@ Example prompts:
 | `list_images` | Image inventory (lazy metadata) |
 | `get_image` | **MCP image content** + JSON meta; optional `outputPath` |
 | `get_thumbnail` | Document thumbnail as MCP image |
-| `render_screen` | PNG screenshot of a node; options: `pixelPerfect`, `scale`, `outputPath`, `includeSvg`, `returnImage`, depth/fill flags |
-| `get_vector` | Export SVG / PDF / PNG / WebP |
+| `render_screen` | PNG of node; default `trueGeometry=true` (baked paths → SVG → resvg); `pixelPerfect`, `outputPath` |
+| `get_vector` | Export **real** geometry SVG/PDF/PNG — prefer `outputPath`, open the file |
 
 ### Agent copy (fork)
 | Tool | Description |
 |------|-------------|
+| `export_asset_pack` | **Primary agent tool.** Writes `MANIFEST.json`, `AGENTS.md`, `images/`, `vectors/*` (true geometry SVG files), `nodes/{id}/node.svg`+`node.png`+`design-spec.json`. Agents MUST open these files — never invent SVG paths. |
 | `export_design_spec` | CSS + layout + tokens + tree + text for a node (JSON, optional `outputPath`) |
-| `save_node_assets` | Write referenced images (+ optional PNG) to a directory |
+| `export_node_assets` / `save_node_assets` | Write real images + true-geometry SVG + PNG for one node to a directory |
 
 ### Debug
 | Tool | Description |
@@ -104,12 +105,17 @@ Example prompts:
 
 ## Agent workflow (recommended)
 
+**Golden rule:** never invent SVG `d` paths or re-draw icons. Always use exported files.
+
 1. `list_pages` / `get_tree_summary` — map the file  
 2. `find_nodes` or `get_node_by_id` — pick a frame (`session:local`)  
-3. `export_design_spec` — pasteable CSS/layout/tokens for implementation  
-4. `render_screen` with `pixelPerfect: true` and `outputPath` — visual ground truth  
-5. `get_image` / `save_node_assets` — pull bitmaps as needed  
-6. Implement → re-screenshot to verify  
+3. **`export_asset_pack`** with `outputDir` — dumps real assets + `AGENTS.md` policy  
+4. Read `MANIFEST.json` and open `nodes/*/node.svg`, `vectors/*.svg`, `images/*`  
+5. `export_design_spec` for exact text/CSS tokens  
+6. Implement with HTML/CSS + file references (img/src or copied SVG files)  
+7. Optional `render_screen` with `trueGeometry: true` (default) + `outputPath` for visual QA  
+
+`get_vector` also exports **real** baked geometry — prefer `outputPath` and open the file.
 
 Node IDs look like `3779:22748` (from the web viewer or any tool that returns `id` / `nodeId`).
 
@@ -140,7 +146,8 @@ Smoke writes evidence under `/tmp/opencode/fig-mcp-work/qa-out/` when available.
 
 - `.fig` format is undocumented and may change  
 - Local files only (use official Figma MCP for cloud files)  
-- Renderer is approximate: complex blends, full boolean ops, and some effects are incomplete  
+- Vector **export** uses Figma baked `fillGeometry`/`strokeGeometry` (true path data from the file). Screenshots use that SVG via resvg — not hand-approximated icons. Complex blend modes / full BOOLEAN merge may still be incomplete.  
+- Agents must use `export_asset_pack` files, not recreated path strings.  
 - Very large files still keep the ZIP buffer in memory (images are lazy; canvas decode can still be multi‑GB on enormous docs)
 
 ## License

@@ -1,6 +1,6 @@
 {
   "name": "@echobt/figma-mcp",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "MCP server for parsing .fig files",
   "keywords": [
     "fig",
@@ -42,7 +42,7 @@
     "prepublishOnly": "npm run build",
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
-    "test": "tsx --test 'tests/**/*.test.ts'",
+    "test": "tsx --test tests/asset-pack.test.ts tests/design-spec.test.ts tests/fig-reader-lazy.test.ts tests/geometry-commands.test.ts tests/instance-resolve.test.ts tests/letter-spacing.test.ts tests/screenshot.test.ts tests/true-svg.test.ts",
     "smoke:taoscan": "tsx scripts/smoke-taoscan.ts",
     "inspect": "tsx src/inspect-fig.ts",
     "render-node": "tsx scripts/render-node.ts",

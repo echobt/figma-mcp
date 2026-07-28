@@ -14,3 +14,11 @@ Complete fork of bilalba/fig-mcp with agent-focused hardening:
 - node:test suite + TAOSCAN smoke harness
 
 Upstream: https://github.com/bilalba/fig-mcp
+
+## 1.3.0 — true geometry asset packs
+
+- `export_asset_pack` / `export_node_assets` — file-first packaging with AGENTS.md anti-hallucination policy
+- True-geometry SVG from Figma `fillGeometry`/`strokeGeometry` commandsBlob
+- `render_screen` defaults to `trueGeometry=true`
+- `get_vector` prefers real blob geometry and outputPath
+- Removed 1000-vertex hard fail on complex vector networks
