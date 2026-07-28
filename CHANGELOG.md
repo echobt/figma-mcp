@@ -22,3 +22,5 @@ Upstream: https://github.com/bilalba/fig-mcp
 - `render_screen` defaults to `trueGeometry=true`
 - `get_vector` prefers real blob geometry and outputPath
 - Removed 1000-vertex hard fail on complex vector networks
+- **`get_mcp_guide`** + resource `figma-mcp://guide` + initialize `instructions` — full agent rules/UC catalog (`MCP_GUIDE.md`) so agents do not invent SVG or misuse tools
+

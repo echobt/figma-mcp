@@ -91,7 +91,8 @@ Example prompts:
 ### Agent copy (fork)
 | Tool | Description |
 |------|-------------|
-| `export_asset_pack` | **Primary agent tool.** Writes `MANIFEST.json`, `AGENTS.md`, `images/`, `vectors/*` (true geometry SVG files), `nodes/{id}/node.svg`+`node.png`+`design-spec.json`. Agents MUST open these files — never invent SVG paths. |
+| **`get_mcp_guide`** | **Read first.** Full rules + UCs (`MCP_GUIDE.md`). No file needed. Also resource `figma-mcp://guide`. |
+| `export_asset_pack` | **Primary implement tool.** Writes `MANIFEST.json`, `AGENTS.md`, `images/`, `vectors/*`, `nodes/{id}/node.svg`+`node.png`+`design-spec.json`. Open these files — never invent SVG paths. |
 | `export_design_spec` | CSS + layout + tokens + tree + text for a node (JSON, optional `outputPath`) |
 | `export_node_assets` / `save_node_assets` | Write real images + true-geometry SVG + PNG for one node to a directory |
 
@@ -103,10 +104,17 @@ Example prompts:
 | `list_archive_contents` | ZIP entries |
 | `clear_cache` | Drop parsed cache + inflated image LRU |
 
+## Agent guide (required reading)
+
+**Canonical rules + use cases:** [`MCP_GUIDE.md`](./MCP_GUIDE.md), or call **`get_mcp_guide`** / read resource **`figma-mcp://guide`**.
+
+Server initialize also sends short `instructions` pointing agents at that guide.
+
 ## Agent workflow (recommended)
 
 **Golden rule:** never invent SVG `d` paths or re-draw icons. Always use exported files.
 
+0. **`get_mcp_guide`** — hard rules + UC catalog (once per session)  
 1. `list_pages` / `get_tree_summary` — map the file  
 2. `find_nodes` or `get_node_by_id` — pick a frame (`session:local`)  
 3. **`export_asset_pack`** with `outputDir` — dumps real assets + `AGENTS.md` policy  
