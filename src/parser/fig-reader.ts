@@ -5,7 +5,7 @@
  * - canvas.fig: The main document data (kiwi binary format)
  * - meta.json: File metadata
  * - thumbnail.png: Preview image
- * - images/: Directory with image assets
+ * - images/: Directory with image assets (loaded lazily)
  */
 
 import { readFile } from "fs/promises";
@@ -21,11 +21,128 @@ interface CentralDirEntry {
   localHeaderOffset: number;
 }
 
+/** Metadata for an image entry without decoding bytes. */
+export interface ImageMeta {
+  hash: string;
+  compressedSize: number;
+  uncompressedSize: number;
+  compressionMethod: number;
+}
+
+/**
+ * Lazy image store backed by the ZIP buffer + central directory.
+ * Decodes images on demand with an optional LRU cache (max 64).
+ */
+export interface ImageStore {
+  readonly size: number;
+  listHashes(): string[];
+  getMeta(hash: string): ImageMeta | undefined;
+  get(hash: string): Uint8Array | undefined;
+  has(hash: string): boolean;
+  keys(): IterableIterator<string>;
+}
+
+const DEFAULT_LRU_MAX = 64;
+
+export class LazyImageStore implements ImageStore {
+  private readonly zipData: Uint8Array;
+  private readonly entryByHash: Map<string, CentralDirEntry>;
+  private readonly cache = new Map<string, Uint8Array>();
+  private readonly lruMax: number;
+
+  constructor(
+    zipData: Uint8Array,
+    imageEntries: Map<string, CentralDirEntry>,
+    lruMax: number = DEFAULT_LRU_MAX,
+  ) {
+    this.zipData = zipData;
+    this.entryByHash = imageEntries;
+    this.lruMax = lruMax;
+  }
+
+  get size(): number {
+    return this.entryByHash.size;
+  }
+
+  listHashes(): string[] {
+    return Array.from(this.entryByHash.keys());
+  }
+
+  keys(): IterableIterator<string> {
+    return this.entryByHash.keys();
+  }
+
+  has(hash: string): boolean {
+    return this.entryByHash.has(hash) || this.entryByHash.has(hash.toLowerCase());
+  }
+
+  getMeta(hash: string): ImageMeta | undefined {
+    const entry = this.entryByHash.get(hash) ?? this.entryByHash.get(hash.toLowerCase());
+    if (!entry) return undefined;
+    const resolved = this.entryByHash.has(hash) ? hash : hash.toLowerCase();
+    const key = this.entryByHash.has(hash)
+      ? hash
+      : this.entryByHash.has(hash.toLowerCase())
+        ? hash.toLowerCase()
+        : resolved;
+    return {
+      hash: this.entryByHash.has(hash) ? hash : key,
+      compressedSize: entry.compressedSize,
+      uncompressedSize: entry.uncompressedSize,
+      compressionMethod: entry.compressionMethod,
+    };
+  }
+
+  get(hash: string): Uint8Array | undefined {
+    const key = this.resolveKey(hash);
+    if (!key) return undefined;
+
+    const cached = this.cache.get(key);
+    if (cached) {
+      // Refresh LRU order
+      this.cache.delete(key);
+      this.cache.set(key, cached);
+      return cached;
+    }
+
+    const entry = this.entryByHash.get(key);
+    if (!entry) return undefined;
+
+    const compressedData = extractFileData(this.zipData, entry);
+    const fileData = decompressData(compressedData, entry.compressionMethod);
+    this.putCache(key, fileData);
+    return fileData;
+  }
+
+  /** Test helper: number of currently decoded (cached) images. */
+  get cachedCount(): number {
+    return this.cache.size;
+  }
+
+  private resolveKey(hash: string): string | undefined {
+    if (this.entryByHash.has(hash)) return hash;
+    const lower = hash.toLowerCase();
+    if (this.entryByHash.has(lower)) return lower;
+    return undefined;
+  }
+
+  private putCache(key: string, data: Uint8Array): void {
+    if (this.lruMax <= 0) return;
+    if (this.cache.size >= this.lruMax) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest !== undefined) {
+        this.cache.delete(oldest);
+      }
+    }
+    this.cache.set(key, data);
+  }
+}
+
 export interface FigArchive {
   canvasFig: Uint8Array;
   meta: FigMeta;
   thumbnail?: Uint8Array;
-  images: Map<string, Uint8Array>;
+  images: ImageStore;
 }
 
 /**
@@ -164,6 +281,20 @@ function decompressData(
 }
 
 /**
+ * Eagerly extract a single named file from the ZIP (used for canvas/meta/thumbnail).
+ */
+function extractNamedFile(
+  data: Uint8Array,
+  entries: CentralDirEntry[],
+  filename: string,
+): Uint8Array | undefined {
+  const entry = entries.find((e) => e.filename === filename);
+  if (!entry) return undefined;
+  const compressed = extractFileData(data, entry);
+  return decompressData(compressed, entry.compressionMethod);
+}
+
+/**
  * Read a .fig file from disk and extract its contents
  */
 export async function readFigFile(filePath: string): Promise<FigArchive> {
@@ -172,7 +303,9 @@ export async function readFigFile(filePath: string): Promise<FigArchive> {
 }
 
 /**
- * Parse a .fig archive from a buffer
+ * Parse a .fig archive from a buffer.
+ * Eager: canvas.fig, meta.json, thumbnail.png only.
+ * Images: lazy via ImageStore (CD index + on-demand inflate).
  */
 export function parseFigArchive(data: Uint8Array): FigArchive {
   // Check for ZIP signature (PK..)
@@ -180,30 +313,15 @@ export function parseFigArchive(data: Uint8Array): FigArchive {
     throw new Error("Invalid .fig file: not a ZIP archive");
   }
 
-  // Parse central directory to get accurate file info
   const entries = parseCentralDirectory(data);
-  const files = new Map<string, Uint8Array>();
 
-  for (const entry of entries) {
-    // Skip directories
-    if (entry.filename.endsWith("/")) {
-      continue;
-    }
-
-    const compressedData = extractFileData(data, entry);
-    const fileData = decompressData(compressedData, entry.compressionMethod);
-    files.set(entry.filename, fileData);
-  }
-
-  // Extract required files
-  const canvasFig = files.get("canvas.fig");
+  const canvasFig = extractNamedFile(data, entries, "canvas.fig");
   if (!canvasFig) {
     throw new Error("Invalid .fig file: missing canvas.fig");
   }
 
-  // Parse meta.json
   let meta: FigMeta = {};
-  const metaJson = files.get("meta.json");
+  const metaJson = extractNamedFile(data, entries, "meta.json");
   if (metaJson) {
     try {
       meta = JSON.parse(new TextDecoder().decode(metaJson)) as FigMeta;
@@ -212,17 +330,20 @@ export function parseFigArchive(data: Uint8Array): FigArchive {
     }
   }
 
-  // Get thumbnail if present
-  const thumbnail = files.get("thumbnail.png");
+  const thumbnail = extractNamedFile(data, entries, "thumbnail.png");
 
-  // Collect images
-  const images = new Map<string, Uint8Array>();
-  for (const [filename, fileData] of files) {
-    if (filename.startsWith("images/")) {
-      const imageName = filename.slice(7); // Remove "images/" prefix
-      images.set(imageName, fileData);
+  const imageEntries = new Map<string, CentralDirEntry>();
+  for (const entry of entries) {
+    if (entry.filename.endsWith("/")) continue;
+    if (entry.filename.startsWith("images/")) {
+      const imageName = entry.filename.slice(7); // Remove "images/" prefix
+      if (imageName.length > 0) {
+        imageEntries.set(imageName, entry);
+      }
     }
   }
+
+  const images = new LazyImageStore(data, imageEntries);
 
   return {
     canvasFig,
@@ -240,3 +361,12 @@ export async function listFigContents(filePath: string): Promise<string[]> {
   const entries = parseCentralDirectory(new Uint8Array(data));
   return entries.map((e) => e.filename);
 }
+
+/** Exported for tests that build synthetic ZIPs and need CD helpers. */
+export const _zipInternals = {
+  parseCentralDirectory,
+  extractFileData,
+  decompressData,
+  readUint16LE,
+  readUint32LE,
+};

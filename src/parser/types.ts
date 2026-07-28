@@ -1,3 +1,6 @@
+// ImageStore is defined in fig-reader (lazy ZIP-backed image access)
+export type { ImageStore, ImageMeta } from "./fig-reader.js";
+import type { ImageStore } from "./fig-reader.js";
 /**
  * Core types for .fig file parsing
  * These types represent the structure of .fig documents
@@ -348,7 +351,7 @@ export interface ParsedFigFile {
   version: number;
   schema: unknown;
   document: DocumentNode;
-  images: Map<string, Uint8Array>;
+  images: ImageStore;
   thumbnail?: Uint8Array;
   blobs?: Array<{ bytes: Uint8Array }>;
   meta: FigMeta;
